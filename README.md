@@ -13,4 +13,3 @@ A GitHub Actions workflow fetches the BTC-USD price from Coinbase and sends it t
 1. Fork or copy this repo.
 2. Install the ntfy app and subscribe to a long, random topic name.
 3. Add that topic name as a repository secret called `NTFY_TOPIC`.
-4. Run the workflow once from the Actions tab to test it.
