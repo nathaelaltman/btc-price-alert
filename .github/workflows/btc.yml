@@ -2,17 +2,30 @@ name: BTC price
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "20,50 * * * *"
   workflow_dispatch:
 
 jobs:
   notify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Fetch BTC price and notify
+      - name: Wait for the exact :00 or :30 mark, then notify
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TZ: America/Toronto
         run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            NOW=$(date +%s)
+            if [ $((NOW % 1800)) -gt 900 ]; then
+              sleep $((1800 - NOW % 1800))
+            fi
+            T=$((10#$(date +%H%M)))
+            if [ "$T" -ge 2300 ] || [ "$T" -lt 630 ]; then
+              echo "Quiet hours ($T), skipping"
+              exit 0
+            fi
+          fi
           PRICE=$(curl -fsS https://api.coinbase.com/v2/prices/BTC-USD/spot | jq -r '.data.amount')
           PRETTY=$(echo "$PRICE" | awk '{printf "%d", $1}' | sed ':a;s/\B[0-9]\{3\}\>/,&/;ta')
           curl -fsS -H "Title: Bitcoin" -d "BTC: \$${PRETTY} USD" "https://ntfy.sh/${NTFY_TOPIC}"
