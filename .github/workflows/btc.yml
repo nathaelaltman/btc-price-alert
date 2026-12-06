@@ -1,4 +1,4 @@
-name: BTC price
+name: btc
 
 on:
   schedule:
@@ -8,40 +8,34 @@ on:
 jobs:
   notify:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    env:
+      TOPIC: ${{ secrets.NTFY_TOPIC }}
+      TZ: America/Toronto
     steps:
-      - name: Wait for the exact :00 or :30 mark, then notify
-        env:
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-          TZ: America/Toronto
-        run: |
+      - run: |
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            NOW=$(date +%s)
-            if [ $((NOW % 1800)) -gt 900 ]; then
-              sleep $((1800 - NOW % 1800))
+            now=$(date +%s)
+            if [ $((now % 1800)) -gt 900 ]; then
+              sleep $((1800 - now % 1800))
             fi
-            T=$((10#$(date +%H%M)))
-            if [ "$T" -ge 2300 ] || [ "$T" -lt 630 ]; then
-              echo "Quiet hours ($T), skipping"
+            hm=$((10#$(date +%H%M)))
+            if [ $hm -ge 2300 ] || [ $hm -lt 630 ]; then
               exit 0
             fi
           fi
 
-          fmt() { echo "$1" | sed ':a;s/\B[0-9]\{3\}\>/,&/;ta'; }
+          commas() { echo "$1" | sed ':a;s/\B[0-9]\{3\}\>/,&/;ta'; }
 
-          PRICE=$(curl -fsS https://api.coinbase.com/v2/prices/BTC-USD/spot | jq -r '.data.amount')
-          INT=$(echo "$PRICE" | awk '{printf "%d", $1}')
+          price=$(curl -fsS https://api.coinbase.com/v2/prices/BTC-USD/spot | jq -r .data.amount | cut -d. -f1)
+          prev=$(curl -fsS "https://ntfy.sh/$TOPIC/json?poll=1&since=12h" \
+            | jq -rs 'map(select(.event == "message").message) | last // empty' \
+            | sed -n 's/^BTC: \$\([0-9,]*\).*/\1/p' | tr -d ,)
 
-          PREV=$(curl -fsS "https://ntfy.sh/${NTFY_TOPIC}/json?poll=1&since=12h" \
-            | jq -rs 'map(select(.event=="message") | .message) | last // empty' \
-            | sed -n 's/^BTC: \$\([0-9,]*\).*/\1/p' | tr -d ',' || true)
-
-          MSG="BTC: \$$(fmt "$INT") USD"
-          if [ -n "$PREV" ]; then
-            DIFF=$((INT - PREV))
-            PCT=$(awk -v d="$DIFF" -v p="$PREV" 'BEGIN{printf "%+.2f", d*100/p}')
-            if [ "$DIFF" -gt 0 ]; then ARROW="▲"; elif [ "$DIFF" -lt 0 ]; then ARROW="▼"; else ARROW="="; fi
-            MSG="$MSG  ${ARROW} ${PCT}%"
+          msg="BTC: \$$(commas $price) USD"
+          if [ -n "$prev" ]; then
+            pct=$(awk -v a=$price -v b=$prev 'BEGIN { printf "%+.2f", (a - b) * 100 / b }')
+            if [ $price -gt $prev ]; then arrow="▲"; elif [ $price -lt $prev ]; then arrow="▼"; else arrow="="; fi
+            msg="$msg  $arrow $pct%"
           fi
 
-          curl -fsS -H "Title: Bitcoin" -d "$MSG" "https://ntfy.sh/${NTFY_TOPIC}"
+          curl -fsS -H "Title: Bitcoin" -d "$msg" "https://ntfy.sh/$TOPIC"
