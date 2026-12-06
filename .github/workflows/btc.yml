@@ -26,6 +26,24 @@ jobs:
               exit 0
             fi
           fi
+
+          fmt() { echo "$1" | sed ':a;s/\B[0-9]\{3\}\>/,&/;ta'; }
+
           PRICE=$(curl -fsS https://api.coinbase.com/v2/prices/BTC-USD/spot | jq -r '.data.amount')
-          PRETTY=$(echo "$PRICE" | awk '{printf "%d", $1}' | sed ':a;s/\B[0-9]\{3\}\>/,&/;ta')
-          curl -fsS -H "Title: Bitcoin" -d "BTC: \$${PRETTY} USD" "https://ntfy.sh/${NTFY_TOPIC}"
+          INT=$(echo "$PRICE" | awk '{printf "%d", $1}')
+
+          # Previous price = last message sent on the ntfy topic (kept 12h by ntfy.sh)
+          PREV=$(curl -fsS "https://ntfy.sh/${NTFY_TOPIC}/json?poll=1&since=12h" \
+            | jq -rs 'map(select(.event=="message") | .message) | last // empty' \
+            | sed -n 's/^BTC: \$\([0-9,]*\).*/\1/p' | tr -d ',' || true)
+
+          MSG="BTC: \$$(fmt "$INT") USD"
+          if [ -n "$PREV" ]; then
+            DIFF=$((INT - PREV))
+            PCT=$(awk -v d="$DIFF" -v p="$PREV" 'BEGIN{printf "%+.2f", d*100/p}')
+            ABS=${DIFF#-}
+            if [ "$DIFF" -gt 0 ]; then ARROW="▲ +"; elif [ "$DIFF" -lt 0 ]; then ARROW="▼ -"; else ARROW="= "; fi
+            MSG="$MSG  ${ARROW}\$$(fmt "$ABS") (${PCT}%)"
+          fi
+
+          curl -fsS -H "Title: Bitcoin" -d "$MSG" "https://ntfy.sh/${NTFY_TOPIC}"
